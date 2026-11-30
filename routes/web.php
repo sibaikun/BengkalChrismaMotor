@@ -35,11 +35,14 @@ Route::middleware('auth')->group(function () {
     Route::resource('servis', ServisController::class)->parameters(['servis' => 'servis']);
 
     // Nota
-    Route::get('/nota',                      [NotaController::class, 'index'])->name('nota.index');
-    Route::get('/nota/buat',                 [NotaController::class, 'create'])->name('nota.create');
-    Route::post('/nota/preview',             [NotaController::class, 'preview'])->name('nota.preview');
-    Route::post('/nota/simpan',              [NotaController::class, 'store'])->name('nota.store');
-    Route::get('/nota/{nota}',               [NotaController::class, 'show'])->name('nota.show');
-    Route::get('/nota/{nota}/cetak',         [NotaController::class, 'cetak'])->name('nota.cetak');
-    Route::patch('/nota/{nota}/void',        [NotaController::class, 'void'])->name('nota.void');
+    Route::controller(NotaController::class)->prefix('nota')->name('nota.')->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('/buat', 'create')->name('create');
+        Route::post('/preview', 'preview')->name('preview');
+        Route::post('/simpan', 'store')->name('store');
+        Route::get('/{nota}', 'show')->name('show');
+        Route::get('/{nota}/cetak', 'cetak')->name('cetak');
+        Route::patch('/{nota}/void', 'void')->name('void');
+    });
+
 });
