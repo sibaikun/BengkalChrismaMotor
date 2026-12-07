@@ -34,4 +34,9 @@ class Nota extends Model
     {
         return $this->hasMany(NotaServis::class);
     }
-}
+
+    public function bayar()
+    {
+        return $this->hasMany(Bayar::class);
+    }
+    }

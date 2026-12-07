@@ -9,6 +9,7 @@ use App\Models\NotaItem;
 use App\Models\NotaServis;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class NotaController extends Controller
 {
@@ -55,32 +56,51 @@ class NotaController extends Controller
         return view('nota.create', compact('barangs', 'servisList'));
     }
 
+    // Aturan validasi dipakai bersama oleh preview() dan store()
+    private function aturanNota(): array
+    {
+        return [
+            'nama_customer' => 'required|string|max:100',
+            'no_hp'         => 'nullable|string|max:20',
+            'plat_nomor'    => 'nullable|string|max:15',
+            'catatan'       => 'nullable|string|max:500',
+            'items'         => 'nullable|array',
+            'items.*.id'    => ['nullable', Rule::exists(Barang::class, 'id')],
+            'items.*.qty'   => 'nullable|integer|min:1',
+            'servis_ids'    => 'nullable|array',
+            'servis_ids.*'  => [Rule::exists(Servis::class, 'id')],
+        ];
+    }
+
     // PREVIEW - konfirmasi sebelum simpan
     public function preview(Request $request)
     {
-        $request->validate(['nama_customer' => 'required|string']);
+        $request->validate($this->aturanNota());
 
         $items = [];
-        if ($request->items) {
-            foreach ($request->items as $item) {
-                if (empty($item['id']) || empty($item['qty'])) continue;
-                $barang = Barang::find($item['id']);
-                if (!$barang) continue;
-                if ($item['qty'] > $barang->stok) {
-                    return back()->withInput()
-                        ->with('error', "Stok {$barang->nama} tidak cukup. Tersisa {$barang->stok} {$barang->satuan}.");
-                }
-                $items[] = [
-                    'barang'   => $barang,
-                    'qty'      => $item['qty'],
-                    'subtotal' => $barang->harga_jual * $item['qty'],
-                ];
+        foreach ($request->items ?? [] as $item) {
+            if (empty($item['id']) || empty($item['qty'])) continue;
+            $barang = Barang::find($item['id']);
+            if (!$barang) continue;
+            if ($item['qty'] > $barang->stok) {
+                return back()->withInput()
+                    ->with('error', "Stok {$barang->nama} tidak cukup. Tersisa {$barang->stok} {$barang->satuan}.");
             }
+            $items[] = [
+                'barang'   => $barang,
+                'qty'      => $item['qty'],
+                'subtotal' => $barang->harga_jual * $item['qty'],
+            ];
         }
 
         $servisDipilih = collect();
         if ($request->servis_ids) {
             $servisDipilih = Servis::whereIn('id', $request->servis_ids)->get();
+        }
+
+        if (empty($items) && $servisDipilih->isEmpty()) {
+            return back()->withInput()
+                ->with('error', 'Nota harus berisi minimal satu barang atau servis.');
         }
 
         $total = collect($items)->sum('subtotal') + $servisDipilih->sum('harga');
@@ -91,28 +111,38 @@ class NotaController extends Controller
     // STORE - simpan nota baru + kurangi stok
     public function store(Request $request)
     {
-        $request->validate(['nama_customer' => 'required|string']);
+        $request->validate($this->aturanNota());
 
-        DB::transaction(function () use ($request) {
-            $jumlahHariIni = Nota::whereDate('created_at', today())->count();
-            $nomor = 'CM-' . date('Ymd') . '-' . str_pad($jumlahHariIni + 1, 3, '0', STR_PAD_LEFT);
+        try {
+            $nota = DB::transaction(function () use ($request) {
+                $jumlahHariIni = Nota::whereDate('created_at', today())->count();
+                $nomor = 'CM-' . date('Ymd') . '-' . str_pad($jumlahHariIni + 1, 3, '0', STR_PAD_LEFT);
 
-            $nota = Nota::create([
-                'nomor_nota'    => $nomor,
-                'nama_customer' => $request->nama_customer,
-                'no_hp'         => $request->no_hp,
-                'plat_nomor'    => $request->plat_nomor,
-                'catatan'       => $request->catatan,
-                'total'         => 0,
-                'tanggal'       => now(),
-            ]);
+                $nota = Nota::create([
+                    'nomor_nota'    => $nomor,
+                    'nama_customer' => $request->nama_customer,
+                    'no_hp'         => $request->no_hp,
+                    'plat_nomor'    => $request->plat_nomor,
+                    'catatan'       => $request->catatan,
+                    'total'         => 0,
+                    'tanggal'       => now(),
+                ]);
 
-            $total = 0;
+                $total  = 0;
+                $adaIsi = false;
 
-            if ($request->items) {
-                foreach ($request->items as $item) {
+                foreach ($request->items ?? [] as $item) {
                     if (empty($item['id']) || empty($item['qty'])) continue;
-                    $barang   = Barang::findOrFail($item['id']);
+
+                    // Kunci baris barang supaya stok nggak diubah proses lain
+                    $barang = Barang::lockForUpdate()->findOrFail($item['id']);
+
+                    if ($item['qty'] > $barang->stok) {
+                        throw new \RuntimeException(
+                            "Stok {$barang->nama} tidak cukup. Tersisa {$barang->stok} {$barang->satuan}."
+                        );
+                    }
+
                     $subtotal = $barang->harga_jual * $item['qty'];
                     NotaItem::create([
                         'nota_id'      => $nota->id,
@@ -124,29 +154,36 @@ class NotaController extends Controller
                     ]);
                     $barang->decrement('stok', $item['qty']);
                     $total += $subtotal;
+                    $adaIsi = true;
                 }
-            }
 
-            if ($request->servis_ids) {
-                foreach ($request->servis_ids as $sid) {
+                foreach ($request->servis_ids ?? [] as $sid) {
                     $servis = Servis::find($sid);
                     if (!$servis) continue;
                     NotaServis::create([
-                        'nota_id'    => $nota->id,
-                        'servis_id'  => $servis->id,
-                        'nama_servis'=> $servis->nama,
-                        'harga'      => $servis->harga,
+                        'nota_id'     => $nota->id,
+                        'servis_id'   => $servis->id,
+                        'nama_servis' => $servis->nama,
+                        'harga'       => $servis->harga,
                     ]);
                     $total += $servis->harga;
+                    $adaIsi = true;
                 }
-            }
 
-            $nota->update(['total' => $total]);
-            session(['nota_baru_id' => $nota->id]);
-        });
+                if (!$adaIsi) {
+                    throw new \RuntimeException('Nota harus berisi minimal satu barang atau servis.');
+                }
 
-        $id = session()->pull('nota_baru_id');
-        return redirect()->route('nota.show', $id)
+                $nota->update(['total' => $total]);
+
+                return $nota; // dikembalikan lewat transaksi, nggak perlu session
+            });
+        } catch (\RuntimeException $e) {
+            // Transaksi otomatis rollback: nota setengah jadi nggak tersimpan
+            return back()->withInput()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('nota.show', $nota)
             ->with('success', 'Nota berhasil disimpan! Stok barang sudah dikurangi.');
     }
 
@@ -167,11 +204,14 @@ class NotaController extends Controller
     // VOID - tandai nota sebagai void + kembalikan stok
     public function void(Nota $nota)
     {
-        if ($nota->is_void) {
-            return back()->with('error', 'Nota ' . $nota->nomor_nota . ' sudah di-void sebelumnya.');
-        }
+        $berhasil = DB::transaction(function () use ($nota) {
+            // Ambil ulang sambil dikunci, lalu cek status TERBARU
+            $nota = Nota::with('items.barang')->lockForUpdate()->find($nota->id);
 
-        DB::transaction(function () use ($nota) {
+            if ($nota->is_void) {
+                return false;
+            }
+
             // Kembalikan stok barang (hanya jika barang belum dihapus)
             foreach ($nota->items as $item) {
                 if ($item->barang) {
@@ -183,7 +223,13 @@ class NotaController extends Controller
                 'is_void'   => true,
                 'voided_at' => now(),
             ]);
+
+            return true;
         });
+
+        if (!$berhasil) {
+            return back()->with('error', 'Nota ' . $nota->nomor_nota . ' sudah di-void sebelumnya.');
+        }
 
         return back()->with('success', 'Nota ' . $nota->nomor_nota . ' berhasil di-void. Stok barang sudah dikembalikan.');
     }

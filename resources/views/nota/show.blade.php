@@ -102,6 +102,39 @@
     <div style="font-size:20px;font-weight:700;color:#1a1a2e;text-align:right;border-top:2px solid #e0e0e0;padding-top:12px">
         Total: Rp {{ number_format($nota->total,0,',','.') }}
     </div>
+    {{-- Pembayaran --}}
+        @if(!$nota->is_void)
+        @php
+            $lunas = $nota->bayar->where('status', 'lunas')->first();
+            $tunai = $nota->bayar->where('metode', 'cash')->where('status', 'menunggu')->first();
+        @endphp
+        <div class="no-print" style="margin-top:20px;padding-top:16px;border-top:1px dashed #ddd">
+            <div style="font-weight:600;margin-bottom:10px;color:#555">💳 Pembayaran</div>
+
+            @if($lunas)
+                <div style="background:#e6f9ed;border:1px solid #b7e4c7;border-radius:8px;padding:10px 14px;font-size:13px;color:#1b5e20">
+                    ✅ Lunas via <strong>{{ $lunas->metode === 'cash' ? 'Cash' : 'Transfer' }}</strong>
+                    pada {{ $lunas->dibayar_pada?->format('d/m/Y H:i') }}
+                </div>
+
+            @elseif($tunai)
+                <p style="font-size:13px;color:#666;margin-bottom:10px">Menunggu pembayaran tunai di kasir.</p>
+                <form method="POST" action="{{ route('bayar.lunas', $tunai) }}">
+                    @csrf
+                    <button type="submit" class="btn btn-primary">✅ Tandai Lunas (Cash diterima)</button>
+                </form>
+
+            @else
+                <form method="POST" action="{{ route('bayar.store', $nota) }}"
+                    style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+                    @csrf
+                    <label><input type="radio" name="metode" value="cash" required> Cash</label>
+                    <label><input type="radio" name="metode" value="transfer"> Transfer (Virtual Account)</label>
+                    <button type="submit" class="btn btn-primary">Bayar</button>
+                </form>
+            @endif
+        </div>
+        @endif
 </div>
 
 {{-- Void Modal --}}

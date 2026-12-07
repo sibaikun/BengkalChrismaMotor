@@ -7,6 +7,7 @@ use App\Http\Controllers\KategoriController;
 use App\Http\Controllers\BarangController;
 use App\Http\Controllers\ServisController;
 use App\Http\Controllers\NotaController;
+use App\Http\Controllers\BayarController;   // baru
 
 // Redirect root ke login
 Route::get('/', fn() => redirect()->route('login'));
@@ -17,6 +18,9 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->name('login.post');
 });
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
+
+// Webhook Midtrans: di LUAR auth karena dipanggil oleh server Midtrans
+Route::post('/midtrans/notification', [BayarController::class, 'notifikasi']);   // baru
 
 // Semua route butuh login
 Route::middleware('auth')->group(function () {
@@ -44,5 +48,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/{nota}/cetak', 'cetak')->name('cetak');
         Route::patch('/{nota}/void', 'void')->name('void');
     });
+
+    // Pembayaran (Cash / TF)   // baru
+    Route::post('/nota/{nota}/bayar', [BayarController::class, 'store'])->name('bayar.store');
+    Route::post('/bayar/{bayar}/lunas', [BayarController::class, 'tandaiLunas'])->name('bayar.lunas');
+    Route::get('/bayar/{bayar}/selesai', [BayarController::class, 'selesai'])->name('bayar.selesai');
 
 });
